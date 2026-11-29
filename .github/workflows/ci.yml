@@ -22,7 +22,7 @@ jobs:
         with:
           cache-read-only: false
       - name: Run tests
-        run: ./gradlew --no-daemon :shared:jvmTest :server:test jvmTest
+        run: ./gradlew --no-daemon :shared:test :server:test :core:test
       - name: Upload test reports
         if: failure()
         uses: actions/upload-artifact@v4
@@ -43,13 +43,13 @@ jobs:
         with:
           cache-read-only: false
       - name: Build debug APK
-        run: ./gradlew --no-daemon assembleDebug
+        run: ./gradlew --no-daemon :android:assembleDebug
       - uses: actions/upload-artifact@v4
         with:
           name: emberwood-debug-apk
-          path: build/outputs/apk/debug/*.apk
+          path: android/build/outputs/apk/debug/*.apk
 
-  server:
+  desktop-and-server:
     runs-on: ubuntu-latest
     needs: test
     steps:
@@ -61,8 +61,12 @@ jobs:
       - uses: gradle/actions/setup-gradle@v4
         with:
           cache-read-only: false
-      - name: Build server distribution
-        run: ./gradlew --no-daemon :server:installDist
+      - name: Build desktop client and server
+        run: ./gradlew --no-daemon :desktop:installDist :server:installDist
+      - uses: actions/upload-artifact@v4
+        with:
+          name: emberwood-desktop
+          path: desktop/build/install/emberwood/
       - uses: actions/upload-artifact@v4
         with:
           name: emberwood-server

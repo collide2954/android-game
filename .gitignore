@@ -1,16 +1,12 @@
 .gradle
 .idea
 .kotlin
-.korge
 build
-/modules
-/bundles
-/deps
 *.iml
 *.hprof
 *.log
 *.db
-korge.keystore
 *.jks
+*.keystore
 local.properties
 .DS_Store
