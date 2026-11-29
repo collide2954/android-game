@@ -85,3 +85,35 @@ class WorldGenTest {
         assertEquals(Zone.GRAVEYARD, map.zoneAt(skeleton.position))
     }
 }
+
+class WorldGenElevationTest {
+    private val world = WorldGen.generate(WorldGen.DEFAULT_SEED)
+    private val map = world.map
+
+    @Test
+    fun graveyardSitsOnAHillAndTheHollowIsSunken() {
+        val spawnHeight = map.height(world.playerSpawn.x.toInt(), world.playerSpawn.y.toInt())
+        val boss = world.spawns.first { it.type.boss }.position
+        val skeleton = world.spawns.first { it.type == MonsterType.SKELETON }.position
+        kotlin.test.assertTrue(map.height(skeleton.x.toInt(), skeleton.y.toInt()) > spawnHeight)
+        kotlin.test.assertTrue(map.height(boss.x.toInt(), boss.y.toInt()) < spawnHeight)
+    }
+
+    @Test
+    fun terrainHasRampsAndEveryRampLeadsUp() {
+        var ramps = 0
+        for (y in 0 until map.height) for (x in 0 until map.width) {
+            if (map[x, y] != Tile.RAMP) continue
+            ramps++
+            val h = map.height(x, y)
+            val up = listOf(x + 1 to y, x - 1 to y, x to y + 1, x to y - 1).any { (nx, ny) -> map.height(nx, ny) == h + 1 }
+            kotlin.test.assertTrue(up, "ramp at $x,$y has no higher neighbor")
+        }
+        kotlin.test.assertTrue(ramps >= 4, "ramps=$ramps")
+    }
+
+    @Test
+    fun heightsStayWithinRange() {
+        for (y in 0 until map.height) for (x in 0 until map.width) kotlin.test.assertTrue(map.height(x, y) in 0..TileMap.MAX_HEIGHT)
+    }
+}

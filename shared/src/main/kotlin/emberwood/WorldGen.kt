@@ -36,6 +36,9 @@ object WorldGen {
         scatterDecor(map, rng)
         frame(map)
         val spawn = Vec2(plaza.first + 0.5, plaza.second + 0.5)
+        raiseTerrain(map, rng)
+        rampRoads(map)
+        connectRegions(map, spawn)
         sealUnreachable(map, spawn)
         val npcs = listOf(
             NpcPlacement(NpcType.ELDER_MARA, Vec2(18.5, 36.5)),
@@ -235,8 +238,112 @@ object WorldGen {
     }
 
     private fun open(map: TileMap, x: Int, y: Int): Boolean {
-        for (dy in -1..1) for (dx in -1..1) if (!map.isWalkable(x + dx, y + dy)) return false
+        val h = map.height(x, y)
+        for (dy in -1..1) for (dx in -1..1) {
+            if (!map.isWalkable(x + dx, y + dy) || map[x + dx, y + dy] == Tile.RAMP || map.height(x + dx, y + dy) != h) return false
+        }
         return true
+    }
+
+    private fun raiseTerrain(map: TileMap, rng: Random) {
+        val cell = 9
+        val gw = map.width / cell + 2
+        val gh = map.height / cell + 2
+        val grid = DoubleArray(gw * gh) { rng.nextDouble() }
+        fun noise(x: Int, y: Int): Double {
+            val gx = x / cell
+            val gy = y / cell
+            val fx = (x % cell) / cell.toDouble()
+            val fy = (y % cell) / cell.toDouble()
+            fun g(ix: Int, iy: Int) = grid[iy * gw + ix]
+            val top = g(gx, gy) * (1 - fx) + g(gx + 1, gy) * fx
+            val bottom = g(gx, gy + 1) * (1 - fx) + g(gx + 1, gy + 1) * fx
+            return top * (1 - fy) + bottom * fy
+        }
+        for (y in 0 until map.height) for (x in 0 until map.width) {
+            val n = noise(x, y)
+            var h = when (map.zoneAt(x, y)) {
+                Zone.VILLAGE -> 1
+                Zone.GRAVEYARD -> 3
+                Zone.HOLLOW -> 1
+                Zone.FOREST -> 1 + (if (n > 0.55) 1 else 0) + (if (n > 0.8) 1 else 0)
+            }
+            val gdx = maxOf(graveyardX.first - x, 0, x - graveyardX.last)
+            val gdy = maxOf(graveyardY.first - y, 0, y - graveyardY.last)
+            if (gdx + gdy in 1..3) h = maxOf(h, 2)
+            if (map.zoneAt(x, y) == Zone.VILLAGE && x >= VILLAGE_EDGE - 3) h = minOf(h, 1)
+            if (inHollow(x, y)) h = 0
+            if (map[x, y] == Tile.WATER) h = 0
+            map.setHeight(x, y, h)
+        }
+        var changed = true
+        while (changed) {
+            changed = false
+            for (y in 0 until map.height) for (x in 0 until map.width) {
+                if (map[x, y] == Tile.WATER) continue
+                val lowest = TileMap.NEIGHBORS.minOf { (dx, dy) ->
+                    if (map.inBounds(x + dx, y + dy) && map[x + dx, y + dy] != Tile.WATER) map.height(x + dx, y + dy) else 99
+                }
+                if (map.height(x, y) > lowest + 1) {
+                    map.setHeight(x, y, lowest + 1)
+                    changed = true
+                }
+            }
+        }
+    }
+
+    private val rampable = setOf(Tile.PATH, Tile.GRASS, Tile.DARK_GRASS, Tile.DIRT, Tile.FLOWERS, Tile.MUSHROOMS)
+
+    private fun rampRoads(map: TileMap) {
+        val ramps = mutableListOf<Pair<Int, Int>>()
+        for (y in 0 until map.height) for (x in 0 until map.width) {
+            if (map[x, y] != Tile.PATH) continue
+            val h = map.height(x, y)
+            val up = TileMap.NEIGHBORS.any { (dx, dy) ->
+                val t = map[x + dx, y + dy]
+                t.walkable && t != Tile.RAMP && map.height(x + dx, y + dy) == h + 1 && (t == Tile.PATH || t == Tile.DIRT || t == Tile.DARK_GRASS)
+            }
+            if (up) ramps += x to y
+        }
+        for ((x, y) in ramps) map[x, y] = Tile.RAMP
+    }
+
+    private fun connectRegions(map: TileMap, spawn: Vec2) {
+        repeat(80) {
+            val reachable = map.reachableFrom(spawn.x.toInt(), spawn.y.toInt())
+            var placed = false
+            val done = HashSet<Int>()
+            for (y in 1 until map.height - 1) for (x in 1 until map.width - 1) {
+                val i = map.index(x, y)
+                if (!map.isWalkable(x, y) || reachable[i] || i in done) continue
+                val region = map.reachableFrom(x, y)
+                var size = 0
+                for (j in region.indices) if (region[j]) {
+                    size++
+                    done += j
+                }
+                if (size < 6) continue
+                candidates@ for (j in region.indices) {
+                    if (!region[j]) continue
+                    val rx = j % map.width
+                    val ry = j / map.width
+                    for ((dx, dy) in TileMap.NEIGHBORS) {
+                        val nx = rx + dx
+                        val ny = ry + dy
+                        if (!map.isWalkable(nx, ny) || !reachable[map.index(nx, ny)]) continue
+                        val hr = map.height(rx, ry)
+                        val hn = map.height(nx, ny)
+                        if (abs(hr - hn) != 1) continue
+                        val (lx, ly) = if (hr < hn) rx to ry else nx to ny
+                        if (map[lx, ly] !in rampable) continue
+                        map[lx, ly] = Tile.RAMP
+                        placed = true
+                        break@candidates
+                    }
+                }
+            }
+            if (!placed) return
+        }
     }
 
     private fun placeSpawns(map: TileMap, rng: Random, playerSpawn: Vec2): List<SpawnPoint> {

@@ -6,13 +6,20 @@ import kotlin.math.floor
 object Collision {
     private const val STEP = 0.2
 
-    fun blocked(map: TileMap, p: Vec2, radius: Double): Boolean {
+    fun spanAt(map: TileMap, p: Vec2): IntRange = map.span(floor(p.x).toInt(), floor(p.y).toInt())
+
+    fun blocked(map: TileMap, p: Vec2, radius: Double, reference: IntRange? = null): Boolean {
+        val cx0 = floor(p.x).toInt()
+        val cy0 = floor(p.y).toInt()
+        if (!map.isWalkable(cx0, cy0)) return true
+        val ref = reference ?: map.span(cx0, cy0)
+        if (!map.connects(ref, map.span(cx0, cy0))) return true
         val minX = floor(p.x - radius).toInt()
         val maxX = floor(p.x + radius).toInt()
         val minY = floor(p.y - radius).toInt()
         val maxY = floor(p.y + radius).toInt()
         for (ty in minY..maxY) for (tx in minX..maxX) {
-            if (map.isWalkable(tx, ty)) continue
+            if (map.isWalkable(tx, ty) && map.connects(ref, map.span(tx, ty))) continue
             val cx = p.x.coerceIn(tx.toDouble(), tx + 1.0)
             val cy = p.y.coerceIn(ty.toDouble(), ty + 1.0)
             val dx = p.x - cx
@@ -34,12 +41,13 @@ object Collision {
         var safe = 0.0
         for (i in 1..steps) {
             val t = i.toDouble() / steps
-            if (blocked(map, at(t), radius)) {
+            val ref = spanAt(map, at(safe))
+            if (blocked(map, at(t), radius, ref)) {
                 var lo = safe
                 var hi = t
                 repeat(10) {
                     val mid = (lo + hi) / 2
-                    if (blocked(map, at(mid), radius)) hi = mid else lo = mid
+                    if (blocked(map, at(mid), radius, ref)) hi = mid else lo = mid
                 }
                 return at(lo)
             }

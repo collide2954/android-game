@@ -61,6 +61,9 @@ class Monster(val id: Int, val type: MonsterType, val home: Vec2) {
     internal var novaTimer = World.NOVA_INTERVAL
     internal val poisons = mutableListOf<Poison>()
     internal val taggers = mutableSetOf<Int>()
+    internal var path: List<Pair<Int, Int>> = emptyList()
+    internal var pathGoal: Pair<Int, Int>? = null
+    internal var repathTimer = 0.0
 
     val stunned get() = stunTimer > 0
     val poisoned get() = poisons.isNotEmpty()
@@ -160,7 +163,8 @@ class World(val generated: GeneratedWorld, seed: Long = 1) {
         val distance = position.distanceTo(p.position)
         val valid = position.x.isFinite() && position.y.isFinite() &&
             distance <= p.moveBudget + 0.05 &&
-            !Collision.blocked(map, position, PLAYER_RADIUS)
+            !Collision.blocked(map, position, PLAYER_RADIUS) &&
+            Collision.move(map, p.position, position - p.position, PLAYER_RADIUS).distanceTo(position) < 1e-6
         face(id, facing)
         if (!valid) {
             emit(WorldEvent.Teleport(id, p.position.x, p.position.y))
@@ -240,14 +244,15 @@ class World(val generated: GeneratedWorld, seed: Long = 1) {
     private fun variance() = 0.9 + rng.nextDouble() * 0.2
 
     private fun strike(p: Player, m: Monster, multiplier: Double, crit: Boolean, style: HitStyle): Int {
-        val amount = Combat.damage(p.stats.attack, m.type.armor, multiplier, crit, variance())
+        val height = Combat.elevationMultiplier(map.levelAt(p.position), map.levelAt(m.position))
+        val amount = Combat.damage(p.stats.attack, m.type.armor, multiplier * height, crit, variance())
         damageMonster(m, p.id, amount, crit, style)
         return amount
     }
 
     private fun findTarget(p: Player, range: Double): Monster? =
         monsters.values
-            .filter { it.alive && it.position.distanceTo(p.position) <= range + it.type.radius }
+            .filter { it.alive && it.position.distanceTo(p.position) <= range + it.type.radius && map.lineOfSight(p.position, it.position) }
             .minByOrNull {
                 val d = it.position.distanceTo(p.position)
                 val ahead = p.facing.angleTo(it.position - p.position) < 1.0
@@ -428,7 +433,7 @@ class World(val generated: GeneratedWorld, seed: Long = 1) {
                 val dir = p.facing
                 val targets = monsters.values.filter {
                     it.alive && it.position.distanceTo(p.position) <= skill.range + it.type.radius &&
-                        dir.angleTo(it.position - p.position) <= 0.6
+                        dir.angleTo(it.position - p.position) <= 0.6 && map.lineOfSight(p.position, it.position)
                 }
                 if (targets.isEmpty()) return false
                 used(p, skill, targets.first())
@@ -458,7 +463,7 @@ class World(val generated: GeneratedWorld, seed: Long = 1) {
                 val t = findTarget(p, skill.range) ?: return false
                 val dir = (t.position - p.position).normalized().let { if (it == Vec2.ZERO) p.facing else it }
                 val behind = t.position + dir * (t.type.radius + 0.6)
-                if (!Collision.blocked(map, behind, PLAYER_RADIUS)) {
+                if (!Collision.blocked(map, behind, PLAYER_RADIUS, Collision.spanAt(map, t.position))) {
                     p.position = behind
                     p.moveBudget = 0.0
                     emit(WorldEvent.Teleport(p.id, behind.x, behind.y))
@@ -593,7 +598,7 @@ class World(val generated: GeneratedWorld, seed: Long = 1) {
         }
         if (target == null && m.state != MonsterState.RETURN) {
             target = players.values
-                .filter { validTarget(m, it) && it.position.distanceTo(m.position) <= m.type.aggroRange }
+                .filter { validTarget(m, it) && it.position.distanceTo(m.position) <= m.type.aggroRange && map.lineOfSight(m.position, it.position) }
                 .minByOrNull { it.position.distanceTo(m.position) }
             if (target != null) {
                 m.targetId = target.id
@@ -603,7 +608,7 @@ class World(val generated: GeneratedWorld, seed: Long = 1) {
         when {
             target != null -> chase(m, target, dt)
             m.state == MonsterState.RETURN -> {
-                moveMonster(m, m.home, m.type.speed * 1.3, dt)
+                navigate(m, m.home, m.type.speed * 1.3, dt)
                 m.hp = min(m.type.maxHp, m.hp + (m.type.maxHp * 0.5 * dt).roundToInt().coerceAtLeast(1))
                 if (m.position.distanceTo(m.home) < 0.5) {
                     m.state = MonsterState.IDLE
@@ -648,9 +653,14 @@ class World(val generated: GeneratedWorld, seed: Long = 1) {
         }
         if (d > reach * 0.85) {
             val speed = m.type.speed * (if (m.enraged) 1.3 else 1.0)
-            moveMonster(m, target.position, speed, dt)
+            if (!navigate(m, target.position, speed, dt)) {
+                m.targetId = null
+                m.state = MonsterState.RETURN
+                return
+            }
         }
-        if (d <= reach && m.attackTimer <= 0) {
+        val canHit = if (m.type.attackRange > 3) map.lineOfSight(m.position, target.position) else map.connects(Collision.spanAt(map, m.position), Collision.spanAt(map, target.position)) || map.levelAt(m.position) == map.levelAt(target.position)
+        if (d <= reach && canHit && m.attackTimer <= 0) {
             m.attackTimer = m.type.attackCooldown * (if (m.enraged) 0.75 else 1.0)
             val style = when {
                 m.type.boss -> HitStyle.SHADOW
@@ -658,7 +668,8 @@ class World(val generated: GeneratedWorld, seed: Long = 1) {
                 else -> HitStyle.MELEE
             }
             val crit = rng.nextDouble() < 0.05
-            damagePlayer(target.id, Combat.damage(m.type.attack, target.stats.armor, 1.0, crit, variance()), m.id, style)
+            val height = Combat.elevationMultiplier(map.levelAt(m.position), map.levelAt(target.position))
+            damagePlayer(target.id, Combat.damage(m.type.attack, target.stats.armor, height, crit, variance()), m.id, style)
         }
     }
 
@@ -677,6 +688,41 @@ class World(val generated: GeneratedWorld, seed: Long = 1) {
             return
         }
         moveMonster(m, dest, m.type.speed * 0.35, dt)
+    }
+
+    fun provoke(monsterId: Int, playerId: Int) {
+        val m = monsters[monsterId] ?: return
+        if (players[playerId] == null) return
+        m.targetId = playerId
+        m.state = MonsterState.CHASE
+    }
+
+    private fun tileOf(p: Vec2) = floor(p.x).toInt() to floor(p.y).toInt()
+
+    private fun navigate(m: Monster, dest: Vec2, speed: Double, dt: Double): Boolean {
+        val direct = m.position.distanceTo(dest) < 3.0 && map.levelAt(m.position) == map.levelAt(dest) && map.lineOfSight(m.position, dest)
+        if (direct) {
+            m.path = emptyList()
+            moveMonster(m, dest, speed, dt)
+            return true
+        }
+        val goal = tileOf(dest)
+        m.repathTimer -= dt
+        if (m.pathGoal != goal || m.repathTimer <= 0 || m.path.isEmpty()) {
+            val (sx, sy) = tileOf(m.position)
+            val found = Pathfinder.find(map, sx, sy, goal.first, goal.second, maxNodes = 2500) ?: return false
+            m.path = found
+            m.pathGoal = goal
+            m.repathTimer = 0.6
+        }
+        val next = m.path.firstOrNull() ?: return true
+        val waypoint = Vec2(next.first + 0.5, next.second + 0.5)
+        if (m.position.distanceTo(waypoint) < 0.3) {
+            m.path = m.path.drop(1)
+            return true
+        }
+        moveMonster(m, waypoint, speed, dt)
+        return true
     }
 
     private fun moveMonster(m: Monster, dest: Vec2, speed: Double, dt: Double) {
