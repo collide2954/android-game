@@ -2,65 +2,35 @@ package emberwood.client
 
 import com.badlogic.gdx.ApplicationAdapter
 import com.badlogic.gdx.Gdx
-import com.badlogic.gdx.graphics.Color
-import com.badlogic.gdx.graphics.GL20
-import com.badlogic.gdx.graphics.PerspectiveCamera
-import com.badlogic.gdx.graphics.VertexAttributes
-import com.badlogic.gdx.graphics.g3d.Environment
-import com.badlogic.gdx.graphics.g3d.Material
-import com.badlogic.gdx.graphics.g3d.Model
-import com.badlogic.gdx.graphics.g3d.ModelBatch
-import com.badlogic.gdx.graphics.g3d.ModelInstance
-import com.badlogic.gdx.graphics.g3d.attributes.ColorAttribute
-import com.badlogic.gdx.graphics.g3d.environment.DirectionalLight
-import com.badlogic.gdx.graphics.g3d.utils.ModelBuilder
+import emberwood.CharacterClass
+import emberwood.EntityKind
+import emberwood.MonsterType
+import emberwood.NpcType
+import emberwood.Vec2
+import emberwood.WorldGen
 
 class EmberwoodGame : ApplicationAdapter() {
-    private lateinit var camera: PerspectiveCamera
-    private lateinit var batch: ModelBatch
-    private lateinit var model: Model
-    private lateinit var instance: ModelInstance
-    private val environment = Environment()
+    private lateinit var renderer: WorldRenderer
     private val screenshot = Screenshot.fromEnvironment()
+    private val actors = mutableListOf<ActorState>()
 
     override fun create() {
-        camera = PerspectiveCamera(50f, Gdx.graphics.width.toFloat(), Gdx.graphics.height.toFloat()).apply {
-            position.set(0f, 6f, 6f)
-            lookAt(0f, 0f, 0f)
-            near = 0.1f
-            far = 100f
-            update()
-        }
-        batch = ModelBatch()
-        model = ModelBuilder().createBox(
-            2f, 2f, 2f,
-            Material(ColorAttribute.createDiffuse(Color.valueOf("FF8A3C"))),
-            (VertexAttributes.Usage.Position or VertexAttributes.Usage.Normal).toLong(),
-        )
-        instance = ModelInstance(model)
-        environment.set(ColorAttribute(ColorAttribute.AmbientLight, 0.3f, 0.3f, 0.4f, 1f))
-        environment.add(DirectionalLight().set(0.9f, 0.85f, 0.8f, -1f, -0.8f, -0.4f))
+        val world = WorldGen.generate()
+        renderer = WorldRenderer(world.map)
+        val center = world.playerSpawn
+        var id = 1
+        CharacterClass.entries.forEachIndexed { i, c -> actors += ActorState(id++, EntityKind.PLAYER, c.name, center + Vec2(-2.0 + i, 1.0), facing = Vec2(0.0, 1.0)) }
+        world.npcs.forEach { actors += ActorState(id++, EntityKind.NPC, it.type.name, it.position, facing = Vec2(0.0, 1.0)) }
+        MonsterType.entries.forEachIndexed { i, m -> actors += ActorState(id++, EntityKind.MONSTER, m.name, center + Vec2(-3.0 + i * 1.6, 3.4), facing = Vec2(0.0, 1.0)) }
+        renderer.snap(System.getenv("EMBERWOOD_FOCUS")?.split(",")?.let { Vec2(it[0].toDouble(), it[1].toDouble()) } ?: (center + Vec2(0.0, 1.5)))
     }
 
     override fun render() {
-        instance.transform.rotate(0f, 1f, 0f, Gdx.graphics.deltaTime * 40f)
-        Gdx.gl.glViewport(0, 0, Gdx.graphics.backBufferWidth, Gdx.graphics.backBufferHeight)
-        Gdx.gl.glClearColor(0.04f, 0.03f, 0.08f, 1f)
-        Gdx.gl.glClear(GL20.GL_COLOR_BUFFER_BIT or GL20.GL_DEPTH_BUFFER_BIT)
-        batch.begin(camera)
-        batch.render(instance, environment)
-        batch.end()
-        screenshot.update(Gdx.graphics.deltaTime)
+        val dt = Gdx.graphics.deltaTime.coerceAtMost(0.05f)
+        renderer.sync(actors, dt)
+        renderer.render(dt, WorldGen.generate().playerSpawn.let { renderer.focus }, emptyList())
+        screenshot.update(dt)
     }
 
-    override fun resize(width: Int, height: Int) {
-        camera.viewportWidth = width.toFloat()
-        camera.viewportHeight = height.toFloat()
-        camera.update()
-    }
-
-    override fun dispose() {
-        batch.dispose()
-        model.dispose()
-    }
+    override fun dispose() = renderer.dispose()
 }
