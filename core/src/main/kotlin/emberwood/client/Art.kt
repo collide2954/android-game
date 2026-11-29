@@ -545,14 +545,14 @@ object Art {
         return c
     }
 
-    private fun groundFor(t: Tile, zone: Zone): Tile = when (t) {
+    fun groundFor(t: Tile, zone: Zone): Tile = when (t) {
         Tile.TREE, Tile.ROCK, Tile.LANTERN -> if (zone == Zone.HOLLOW) Tile.DARK_GRASS else Tile.GRASS
         Tile.GRAVE, Tile.FENCE -> Tile.DIRT
         Tile.DEAD_TREE -> if (zone == Zone.GRAVEYARD) Tile.DIRT else Tile.DARK_GRASS
         else -> t
     }
 
-    private fun ground(t: Tile, x: Int, y: Int): PixelCanvas {
+    fun ground(t: Tile, x: Int, y: Int): PixelCanvas {
         val c = PixelCanvas(TILE, TILE)
         fun noise(base: Int, dark: Int, light: Int, salt: Int, pd: Double, pl: Double) {
             for (py in 0 until TILE) for (px in 0 until TILE) {
@@ -723,6 +723,55 @@ object Art {
             else -> return null
         }
         return if (t == Tile.WALL) c else c.outline(P.OUTLINE)
+    }
+
+    fun cliff(variant: Int, stone: Boolean): PixelCanvas {
+        val c = PixelCanvas(TILE, TILE)
+        val base = if (stone) P.argb(0x6A6670) else P.argb(0x5E4636)
+        for (py in 0 until TILE) for (px in 0 until TILE) {
+            val band = (py + hash(px / 4, variant, 77) % 3) / 4
+            val n = hash(px, py, 400 + variant) % 100
+            var col = P.shade(base, 0.85 + (band % 2) * 0.12)
+            if (n < 10) col = P.shade(col, 0.75)
+            if (n > 94) col = P.shade(col, 1.2)
+            c[px, py] = col
+        }
+        if (!stone) for (px in 0 until TILE) {
+            c[px, 0] = P.argb(0x4C7A3D)
+            if (hash(px, variant, 9) % 3 == 0) c[px, 1] = P.argb(0x3F6634)
+        }
+        return c
+    }
+
+    fun steps(variant: Int): PixelCanvas {
+        val c = ground(Tile.PATH, variant, 3)
+        for (row in 0 until TILE step 4) {
+            c.rect(0, row, TILE, 1, P.argb(0x5E4632))
+            c.rect(0, row + 1, TILE, 1, P.argb(0xA88A66))
+        }
+        return c
+    }
+
+    fun wallFace(kind: Int): PixelCanvas {
+        val c = PixelCanvas(TILE, TILE)
+        c.rect(0, 0, TILE, TILE, P.argb(0x6B4A32))
+        for (px in 0 until TILE step 4) c.rect(px, 0, 1, TILE, P.argb(0x553A26))
+        c.rect(0, 0, TILE, 1, P.argb(0x3A281A))
+        c.rect(0, 15, TILE, 1, P.argb(0x3A281A))
+        when (kind) {
+            1 -> {
+                c.rect(4, 4, 8, 7, P.argb(0x2A1C12))
+                c.rect(5, 5, 6, 5, P.argb(0xFFD27A, 140))
+                c.rect(7, 5, 1, 5, P.argb(0x2A1C12))
+                c.rect(5, 7, 6, 1, P.argb(0x2A1C12))
+            }
+            2 -> {
+                c.rect(4, 3, 8, 13, P.argb(0x3A2416))
+                c.rect(5, 4, 6, 12, P.argb(0x5A3A22))
+                c[9, 10] = P.GOLD
+            }
+        }
+        return c
     }
 
     fun tile(t: Tile, x: Int, y: Int, zone: Zone = Zone.FOREST): PixelCanvas {
