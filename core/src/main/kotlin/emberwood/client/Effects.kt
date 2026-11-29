@@ -24,7 +24,7 @@ class Projectile(
     }
 }
 
-class Ring(val x: Float, val y: Float, val z: Float, val r0: Float, val r1: Float, var life: Float, val maxLife: Float, val color: Int)
+class Shockwave(val x: Float, val y: Float, val z: Float, val r0: Float, val r1: Float, var life: Float, val maxLife: Float, val color: Int)
 
 class FlashLight(val x: Float, val y: Float, val z: Float, val r: Float, val g: Float, val b: Float, val radius: Float, var life: Float, val maxLife: Float)
 
@@ -32,7 +32,7 @@ class Effects(seed: Int = 3) {
     val particles = ArrayList<Particle>()
     val texts = ArrayList<FloatingText>()
     val projectiles = ArrayList<Projectile>()
-    val rings = ArrayList<Ring>()
+    val rings = ArrayList<Shockwave>()
     val lights = ArrayList<FlashLight>()
     private val rng = Random(seed)
 
@@ -99,7 +99,7 @@ class Effects(seed: Int = 3) {
     }
 
     fun ring(x: Float, y: Float, z: Float, r0: Float, r1: Float, life: Float, color: Int) {
-        rings += Ring(x, y, z, r0, r1, life, life, color)
+        rings += Shockwave(x, y, z, r0, r1, life, life, color)
     }
 
     fun flash(x: Float, y: Float, z: Float, r: Float, g: Float, b: Float, radius: Float, life: Float) {

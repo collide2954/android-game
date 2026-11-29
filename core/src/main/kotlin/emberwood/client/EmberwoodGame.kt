@@ -22,6 +22,8 @@ class EmberwoodGame : ApplicationAdapter() {
         CharacterClass.entries.forEachIndexed { i, c -> actors += ActorState(id++, EntityKind.PLAYER, c.name, center + Vec2(-2.0 + i, 1.0), facing = Vec2(0.0, 1.0)) }
         world.npcs.forEach { actors += ActorState(id++, EntityKind.NPC, it.type.name, it.position, facing = Vec2(0.0, 1.0)) }
         MonsterType.entries.forEachIndexed { i, m -> actors += ActorState(id++, EntityKind.MONSTER, m.name, center + Vec2(-3.0 + i * 1.6, 3.4), facing = Vec2(0.0, 1.0)) }
+        renderer.daylight = System.getenv("EMBERWOOD_DAY")?.toFloatOrNull() ?: 0f
+        renderer.zoom = System.getenv("EMBERWOOD_ZOOM")?.toFloatOrNull() ?: 1f
         renderer.snap(System.getenv("EMBERWOOD_FOCUS")?.split(",")?.let { Vec2(it[0].toDouble(), it[1].toDouble()) } ?: (center + Vec2(0.0, 1.5)))
     }
 

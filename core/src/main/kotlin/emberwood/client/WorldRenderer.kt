@@ -36,7 +36,7 @@ class ActorState(
     var facing: Vec2? = null,
 )
 
-class Visual(val id: Int, val kind: EntityKind, val type: String, val rig: Rig) {
+class Visual(val id: Int, val kind: EntityKind, val type: String, val rig: MeshRig) {
     var pos = Vec2.ZERO
     var yaw = 0f
     var targetYaw = 0f
@@ -85,6 +85,8 @@ class WorldRenderer(val map: TileMap) : Disposable {
     private val batch = DynamicBatch().also { it.white = atlas.white }
     private val chunks = HashMap<Int, List<Mesh>>()
     private val rigMeshes = HashMap<String, Map<Part, Mesh>>()
+    var daylight = 0f
+    var zoom = 1f
     private val lootMeshes = HashMap<String, Mesh?>()
     val visuals = HashMap<Int, Visual>()
     private val corpses = ArrayList<Corpse>()
@@ -110,13 +112,17 @@ class WorldRenderer(val map: TileMap) : Disposable {
         focus = p
     }
 
-    private fun rigFor(kind: EntityKind, type: String): Rig = when (kind) {
-        EntityKind.PLAYER -> Models.hero(CharacterClass.valueOf(type))
-        EntityKind.MONSTER -> Models.monster(MonsterType.valueOf(type))
-        EntityKind.NPC -> Models.npc(NpcType.valueOf(type))
+    private fun rigFor(kind: EntityKind, type: String): MeshRig = when (kind) {
+        EntityKind.PLAYER -> Humanoids.hero(CharacterClass.valueOf(type))
+        EntityKind.NPC -> Humanoids.npc(NpcType.valueOf(type))
+        EntityKind.MONSTER -> when (val m = MonsterType.valueOf(type)) {
+            MonsterType.SKELETON -> Humanoids.skeleton(Held.RUSTY_SWORD)
+            MonsterType.SKELETON_ARCHER -> Humanoids.skeleton(Held.BOW)
+            else -> Models.monster(m).toMeshRig()
+        }
     }
 
-    private val rigCache = HashMap<String, Rig>()
+    private val rigCache = HashMap<String, MeshRig>()
 
     fun sync(actors: Collection<ActorState>, dt: Float) {
         val alive = HashSet<Int>()
@@ -148,17 +154,28 @@ class WorldRenderer(val map: TileMap) : Disposable {
         val v = visuals[id] ?: return
         corpses += Corpse(v, 0.8f)
         val y = groundY(v.pos) + v.rig.height * 0.5f
-        val color = v.rig.parts.values.first().model.colors.first { it != 0 }
+        val bits = java.lang.Float.floatToRawIntBits(v.rig.parts.values.first().mesh.vertices[6])
+        val color = Palette.argb(((bits and 0xFF) shl 16) or (bits and 0xFF00) or ((bits shr 16) and 0xFF))
         effects.spark(v.pos.x.toFloat(), y, v.pos.y.toFloat(), color, 18, speed = 2.5f, life = 0.8f, size = 0.08f)
     }
 
+    private fun dayPalette(zone: Zone) = when (zone) {
+        Zone.VILLAGE -> listOf(Vector3(0.42f, 0.42f, 0.44f), Vector3(0.78f, 0.72f, 0.6f), Vector3(0.62f, 0.76f, 0.92f), Vector3(24f, 58f, 0f))
+        Zone.FOREST -> listOf(Vector3(0.34f, 0.4f, 0.38f), Vector3(0.68f, 0.66f, 0.54f), Vector3(0.5f, 0.64f, 0.66f), Vector3(18f, 46f, 0f))
+        Zone.GRAVEYARD -> listOf(Vector3(0.45f, 0.47f, 0.5f), Vector3(0.62f, 0.64f, 0.68f), Vector3(0.58f, 0.6f, 0.63f), Vector3(10f, 34f, 0f))
+        Zone.HOLLOW -> listOf(Vector3(0.32f, 0.24f, 0.4f), Vector3(0.5f, 0.34f, 0.62f), Vector3(0.28f, 0.17f, 0.34f), Vector3(10f, 32f, 0f))
+    }
+
     private fun lerpZone(zone: Zone, dt: Float) {
-        val (amb, sun, fog, range) = when (zone) {
+        val night = when (zone) {
             Zone.VILLAGE -> listOf(Vector3(0.32f, 0.28f, 0.30f), Vector3(0.38f, 0.40f, 0.58f), Vector3(0.09f, 0.08f, 0.14f), Vector3(16f, 38f, 0f))
             Zone.FOREST -> listOf(Vector3(0.15f, 0.19f, 0.26f), Vector3(0.24f, 0.30f, 0.45f), Vector3(0.04f, 0.07f, 0.10f), Vector3(10f, 28f, 0f))
             Zone.GRAVEYARD -> listOf(Vector3(0.18f, 0.20f, 0.22f), Vector3(0.26f, 0.32f, 0.36f), Vector3(0.14f, 0.16f, 0.17f), Vector3(6f, 22f, 0f))
-            Zone.HOLLOW -> listOf(Vector3(0.14f, 0.09f, 0.20f), Vector3(0.22f, 0.12f, 0.38f), Vector3(0.09f, 0.03f, 0.13f), Vector3(7f, 24f, 0f))
+            Zone.HOLLOW -> listOf(Vector3(0.2f, 0.14f, 0.28f), Vector3(0.3f, 0.18f, 0.45f), Vector3(0.12f, 0.05f, 0.17f), Vector3(8f, 26f, 0f))
         }
+        val day = dayPalette(zone)
+        val (amb, sun, fog, range) = night.indices.map { Vector3(night[it]).lerp(day[it], daylight) }
+        lighting.sunDir.set(-0.45f + 0.2f * daylight, -1f, -0.35f).nor()
         val k = 1f - exp(-dt * 1.5f)
         lighting.ambient.lerp(amb, k)
         lighting.sunColor.lerp(sun, k)
@@ -218,9 +235,16 @@ class WorldRenderer(val map: TileMap) : Disposable {
         for (k in drop) chunks.remove(k)?.forEach { it.dispose() }
     }
 
-    private fun meshesFor(rig: Rig, key: String): Map<Part, Mesh> = rigMeshes.getOrPut(key) {
-        rig.parts.mapNotNull { (part, rp) ->
-            Gfx.upload(VoxelMesher.mesh(rp.model, 1f, rp.pivot.x, rp.pivot.y, rp.pivot.z, atlas.white))?.let { part to it }
+    private fun meshesFor(rig: MeshRig, key: String): Map<Part, Mesh> = rigMeshes.getOrPut(key) {
+        val u = (atlas.white.u1 + atlas.white.u2) / 2
+        val w = (atlas.white.v1 + atlas.white.v2) / 2
+        rig.parts.mapNotNull { (part, mp) ->
+            val v = mp.mesh.vertices.copyOf()
+            for (i in 0 until mp.mesh.vertexCount) {
+                v[i * MeshData.STRIDE + 7] = u
+                v[i * MeshData.STRIDE + 8] = w
+            }
+            Gfx.upload(MeshData(v, mp.mesh.indices))?.let { part to it }
         }.toMap()
     }
 
@@ -247,7 +271,6 @@ class WorldRenderer(val map: TileMap) : Disposable {
         val tintR = if (v.flags and Flags.POISONED != 0) 0.75f else 1f
         val tintB = if (v.flags and Flags.STUNNED != 0) 1.25f else 1f
         shader.setUniformf("u_tint", tintR, 1f, tintB, alpha)
-        val s = v.rig.scale
         for ((part, mesh) in meshes) {
             val rp = v.rig.parts.getValue(part)
             world.idt().translate(v.pos.x.toFloat(), base + hover, v.pos.y.toFloat())
@@ -255,9 +278,7 @@ class WorldRenderer(val map: TileMap) : Disposable {
             if (dead || fallen > 0f) world.rotateRad(Vector3.X, -MathUtils.HALF_PI * (if (dead) 1f else fallen))
             if (v.rig.kind == RigKind.SLIME) {
                 val sq = pose.squash.toFloat()
-                world.scale(s / sqrt(sq), s * sq, s / sqrt(sq))
-            } else {
-                world.scale(s, s, s)
+                world.scale(1f / sqrt(sq), sq, 1f / sqrt(sq))
             }
             world.translate(rp.offset.x, rp.offset.y, rp.offset.z)
             val a = angleFor(part, pose, v.rig.kind, v.time)
@@ -280,7 +301,7 @@ class WorldRenderer(val map: TileMap) : Disposable {
         val gy = groundY(target)
         camera.viewportWidth = Gdx.graphics.width.toFloat()
         camera.viewportHeight = Gdx.graphics.height.toFloat()
-        camera.position.set(p.x.toFloat(), gy + 10.5f, p.y.toFloat() + 8.2f)
+        camera.position.set(p.x.toFloat(), gy + 10.5f * zoom, p.y.toFloat() + 8.2f * zoom)
         camera.lookAt(p.x.toFloat(), gy + 0.5f, p.y.toFloat())
         camera.up.set(0f, 1f, 0f)
         camera.update()
@@ -343,7 +364,7 @@ class WorldRenderer(val map: TileMap) : Disposable {
         val shadow = Colors3.pack(Palette.argb(0x000000, 90))
         for (v in visuals.values) {
             val r = if (v.rig.kind == RigKind.WRAITH) 0.9f else if (v.rig.kind == RigKind.WOLF) 0.45f else 0.32f
-            batch.flat(v.pos.x.toFloat(), groundY(v.pos) + 0.02f, v.pos.y.toFloat(), r, shadow)
+            batch.disc(v.pos.x.toFloat(), groundY(v.pos) + 0.02f, v.pos.y.toFloat(), r * 1.1f, r * 0.9f, shadow)
         }
         for (l in loot) {
             val lp = Vec2(l.x, l.y)
@@ -360,14 +381,15 @@ class WorldRenderer(val map: TileMap) : Disposable {
         lighting.clearLights()
         val tx = target.x.toFloat()
         val tz = target.y.toFloat()
-        if (playerLight) lighting.addLight(tx, groundY(target) + 1.7f, tz + 0.3f, 0.95f, 0.68f, 0.40f, 6.5f)
+        val dim = 1f - daylight * 0.8f
+        if (playerLight) lighting.addLight(tx, groundY(target) + 1.7f, tz + 0.3f, 0.95f * dim, 0.68f * dim, 0.40f * dim, 6.5f)
         class Candidate(val x: Float, val y: Float, val z: Float, val r: Float, val g: Float, val b: Float, val radius: Float) {
             val d = (x - tx) * (x - tx) + (z - tz) * (z - tz)
         }
         val list = ArrayList<Candidate>()
         val flicker = 0.92f + sin(time * 11).toFloat() * 0.04f + sin(time * 7.3).toFloat() * 0.04f
-        for (l in lanterns) list += Candidate(l.x, l.y, l.z, 1.0f * flicker, 0.68f * flicker, 0.32f * flicker, 7.5f)
-        for (w in windows) list += Candidate(w.x, w.y, w.z, 0.8f, 0.5f, 0.22f, 4.5f)
+        for (l in lanterns) list += Candidate(l.x, l.y, l.z, 1.0f * flicker * dim, 0.68f * flicker * dim, 0.32f * flicker * dim, 7.5f)
+        for (w in windows) list += Candidate(w.x, w.y, w.z, 0.8f * dim, 0.5f * dim, 0.22f * dim, 4.5f)
         for (f in effects.lights) {
             val k = f.life / f.maxLife
             list += Candidate(f.x, f.y, f.z, f.r * k, f.g * k, f.b * k, f.radius)

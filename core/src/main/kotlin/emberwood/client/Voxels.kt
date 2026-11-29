@@ -108,6 +108,19 @@ class MeshBuilder {
         idx[iCount++] = base.toShort()
     }
 
+    fun quad4(p: FloatArray, n: FloatArray, c: FloatArray, u: Float, v: Float) {
+        if (vCount + 4 > MAX_VERTICES) flush()
+        if (iCount + 6 > idx.size) idx = idx.copyOf(idx.size * 2)
+        val base = vCount
+        for (k in 0 until 4) vertex(p[k * 3], p[k * 3 + 1], p[k * 3 + 2], n[k * 3], n[k * 3 + 1], n[k * 3 + 2], c[k], u, v)
+        idx[iCount++] = base.toShort()
+        idx[iCount++] = (base + 1).toShort()
+        idx[iCount++] = (base + 2).toShort()
+        idx[iCount++] = (base + 2).toShort()
+        idx[iCount++] = (base + 3).toShort()
+        idx[iCount++] = base.toShort()
+    }
+
     fun build(): List<MeshData> {
         flush()
         return done.toList()

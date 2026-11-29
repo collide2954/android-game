@@ -17,6 +17,13 @@ data class Vec3f(val x: Float, val y: Float, val z: Float)
 class RigPart(val model: VoxelModel, val pivot: Vec3f, val offset: Vec3f)
 
 class Rig(val kind: RigKind, val scale: Float, val parts: Map<Part, RigPart>) {
+    fun toMeshRig(): MeshRig = MeshRig(
+        kind,
+        parts.mapValues { (_, rp) ->
+            MeshPart(VoxelMesher.mesh(rp.model, scale, rp.pivot.x, rp.pivot.y, rp.pivot.z), Vec3f(rp.offset.x * scale, rp.offset.y * scale, rp.offset.z * scale))
+        },
+    )
+
     val height: Float get() = parts.values.maxOf { (it.offset.y - it.pivot.y + it.model.sy) } * scale
 }
 

@@ -67,7 +67,10 @@ object Gfx {
             }
             float emissive = max(1.0 - v_color.a, 1.0 - tex.a);
             vec3 n = normalize(v_normal);
-            vec3 light = u_ambient + u_sunColor * max(dot(n, -u_sunDir), 0.0);
+            vec3 view = normalize(u_camPos - v_pos);
+            vec3 light = mix(u_ambient * 0.55, u_ambient * 1.2, n.y * 0.5 + 0.5) + u_sunColor * max(dot(n, -u_sunDir), 0.0);
+            float rim = pow(1.0 - max(dot(n, view), 0.0), 3.0);
+            light += (u_ambient + u_sunColor * 0.3) * rim * 0.45;
             for (int i = 0; i < $MAX_LIGHTS; i++) {
                 vec3 d = u_lightPos[i] - v_pos;
                 float len = length(d);
@@ -76,7 +79,8 @@ object Gfx {
                 light += u_lightColor[i] * att * att * lambert;
             }
             vec3 color = base * light;
-            color = mix(color, base * 1.7, clamp(emissive * 1.6, 0.0, 1.0));
+            color = vec3(1.0) - exp(-color * 1.35);
+            color = mix(color, base * 1.5, clamp(emissive * 1.6, 0.0, 1.0));
             color = mix(color, vec3(1.0, 0.96, 0.9), u_flash);
             color = mix(color, u_fogColor, fog * (1.0 - clamp(emissive * 1.5, 0.0, 0.8)));
             gl_FragColor = vec4(color, u_tint.a);
@@ -208,6 +212,14 @@ class DynamicBatch(private val maxQuads: Int = 4000) {
         put(v + 2, x2, y2, z2, color)
         put(v + 3, x3, y3, z3, color)
         quads++
+    }
+
+    fun disc(x: Float, y: Float, z: Float, rx: Float, rz: Float, color: Float, segments: Int = 14) {
+        for (i in 0 until segments) {
+            val a0 = (i * Math.PI * 2 / segments).toFloat()
+            val a1 = ((i + 1) * Math.PI * 2 / segments).toFloat()
+            quad(x, y, z, x + kotlin.math.cos(a1) * rx, y, z + kotlin.math.sin(a1) * rz, x + kotlin.math.cos(a0) * rx, y, z + kotlin.math.sin(a0) * rz, x, y, z, color)
+        }
     }
 
     fun flat(x: Float, y: Float, z: Float, half: Float, color: Float) =
