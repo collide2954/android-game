@@ -19,6 +19,8 @@ jobs:
           distribution: temurin
           java-version: 21
       - uses: gradle/actions/setup-gradle@v4
+        with:
+          cache-read-only: false
       - name: Run tests
         run: ./gradlew --no-daemon :shared:jvmTest :server:test jvmTest
       - name: Upload test reports
@@ -38,6 +40,8 @@ jobs:
           distribution: temurin
           java-version: 21
       - uses: gradle/actions/setup-gradle@v4
+        with:
+          cache-read-only: false
       - name: Build debug APK
         run: ./gradlew --no-daemon assembleDebug
       - uses: actions/upload-artifact@v4
@@ -55,6 +59,8 @@ jobs:
           distribution: temurin
           java-version: 21
       - uses: gradle/actions/setup-gradle@v4
+        with:
+          cache-read-only: false
       - name: Build server distribution
         run: ./gradlew --no-daemon :server:installDist
       - uses: actions/upload-artifact@v4

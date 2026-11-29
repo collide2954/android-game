@@ -15,6 +15,12 @@ korge {
     serializationJson()
 }
 
+allprojects {
+    val mirror = repositories.maven("https://maven-central.storage-download.googleapis.com/maven2/") { name = "MavenCentralMirror" }
+    repositories.remove(mirror)
+    repositories.addFirst(mirror)
+}
+
 dependencies {
     add("commonMainApi", project(":shared"))
 }
